@@ -1,0 +1,33 @@
+# Example: History stats helpers for the daily air renewal quota.
+#
+# EASIEST (tested): Settings > Devices & services > Helpers > Create helper >
+# History stats
+#   Entity ....... the fan switch (or the window sensor for the second helper)
+#   Type ......... Time
+#   State ........ on
+#   Start ........ {{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}
+#   End .......... {{ now() }}
+#
+# YAML equivalent (configuration.yaml, `sensor:` section). Not tested on every
+# Home Assistant version: check the docs of the `history_stats` integration if
+# it is rejected. Replace the entity ids with yours.
+sensor:
+  - platform: history_stats
+    name: "Bathroom fan time today"
+    unique_id: bathroom_fan_time_today
+    entity_id: switch.bathroom_fan
+    state: "on"
+    type: time
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"
+
+  # Optional: open-window time (counts as ventilation).
+  - platform: history_stats
+    name: "Bathroom window open today"
+    unique_id: bathroom_window_open_today
+    entity_id: binary_sensor.bathroom_window
+    state: "on"
+    type: time
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"
+# Select them as "Fan time today" and "Open-window time today" in the blueprint.

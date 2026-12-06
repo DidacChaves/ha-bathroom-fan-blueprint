@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+- New **optional daily air renewal quota**: ventilate X minutes a day in N runs (for odours or stale air, e.g. in a bathroom without a window). **Off by default (0 minutes)**, so upgrading from 1.1.x changes nothing unless you enable it.
+- The minutes are split into equal runs spread over the day outside the quiet hours. Showers, manual runs and open-window time count as ventilation, so each run only ventilates what is still missing.
+- New inputs: quota minutes per day, runs per day (1–6), fan time today (History stats helper) and, optionally, open-window time today (History stats helper).
+- A run is skipped when the fan is already on, the window is open, a helper is missing or invalid, or less than 1 minute is missing.
+- Known limits: runs are not retried; reloading the automations during a run can leave the fan on (a Home Assistant restart switches it off).
+
 ## 1.1.1
 
 - The "Rise to turn OFF" input now accepts 0 and negative values, down to −2 °C (0 = back to the normal level, negative = drier than normal). The input description and the README warn that a value at or below 0 may never be reached, so the fan may run until the maximum run time.

@@ -25,6 +25,7 @@ The median is the value the bathroom is below half of the time and above the oth
 - **Quiet hours** (default 00:00–06:00): the fan will not start. A cycle already running is not interrupted. When quiet hours end the blueprint checks again, so a bathroom that is still humid gets its cycle.
 - **Optional window sensor**: while the window is open the fan is not started.
 - **Fail-safe**: a lost sensor ends the cycle and switches the fan off; an `unavailable` baseline prevents starting; after a Home Assistant restart the fan is switched off.
+- **Optional daily air renewal quota** (new in 1.2): ventilate X minutes a day in N runs, for odours or stale air in a bathroom without a window. Off by default. See [Air renewal quota](#air-renewal-quota).
 - No notifications and no polling: it reacts to sensor changes plus a re-check when quiet hours end and after each cycle.
 
 ## Requirements
@@ -56,6 +57,50 @@ Or copy `blueprints/automation/bathroom_fan_dew_point.yaml` to `config/blueprint
 
 Select the fan switch, the bathroom dew point and humidity sensors, and the baseline helper from step 1.
 
+## Air renewal quota
+
+An extractor fan is also useful for odours and for renewing the air, especially in a bathroom **without a window**, even when nobody has showered. The optional quota guarantees a minimum amount of ventilation per day. It is **off by default** (0 minutes); nothing changes unless you turn it on.
+
+You choose **how many minutes a day** and **how many runs a day**. The minutes are split into equal runs spread over the day, **outside your quiet hours**. Everything that already ventilated the bathroom counts, so the quota only fills the gap:
+
+- showers (the humidity/dew point cycles),
+- manual runs of the fan,
+- time the **window was open** (optional helper below).
+
+Each run only ventilates what is still missing. The target after run *k* of *N* is `k × minutes / N`. Example with 30 minutes in 3 runs and quiet hours 00:00–06:00 (runs at 09:00, 15:00 and 21:00, cumulative targets 10, 20 and 30 minutes):
+
+```
+08:00  shower, 12 min   -> ventilated so far: 12
+09:00  target 10, have 12 -> no run
+15:00  target 20, have 12 -> runs 8 min
+21:00  target 30, have 20 -> runs 10 min
+```
+
+With the window open all day, the open-window time covers the quota and no run starts. Someone who wants fewer extractions can use 1 run a day; someone more sensitive can use 4 or more.
+
+### Helpers for the quota
+
+The blueprint has no memory, so it reads "how long was the fan on today" from helpers. Create them once per bathroom: Settings → Devices & services → Helpers → Create helper → **History stats**.
+
+1. **Fan time today** (required when the quota is above 0)
+   - Entity: the fan switch
+   - Type: **Time**
+   - State: `on`
+   - Start: `{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}`
+   - End: `{{ now() }}`
+2. **Open-window time today** (optional): the same on the window sensor, State `on`.
+
+The helpers report hours; the blueprint converts them. A YAML equivalent is in [`examples/bathroom_fan_history_stats.yaml`](examples/bathroom_fan_history_stats.yaml). Then select the helpers in the blueprint, and set the minutes and the runs per day.
+
+### Things to know about the quota
+
+- The helper is refreshed right before each run (a History stats sensor does not update by itself while the fan is on).
+- If the fan helper is missing, `unavailable` or `unknown`, the run does nothing.
+- A run does not start if the fan is already on, the window is open, or the missing time is less than 1 minute. It never lasts longer than the maximum run time.
+- Runs are not retried. A run that falls in the middle of a humidity cycle or its pause is skipped, and the next run makes up for it; only the last run of the day can end up uncovered.
+- The quota accounting day is 00:00–24:00.
+- **Reloading the automations while the fan is running (a humidity cycle or a quota run) can leave the fan on**, because the run is cut without switching it off. A Home Assistant restart does switch it off.
+
 ## Inputs
 
 | Input | Default | Meaning |
@@ -71,6 +116,10 @@ Select the fan switch, the bathroom dew point and humidity sensors, and the base
 | Minimum / maximum run time | 10 / 60 min | Maximum is a safety limit |
 | Pause between cycles | 15 min | Then a new cycle starts only if still above ON |
 | Quiet hours | 00:00–06:00 | No automatic start in this window |
+| Air renewal quota | 0 min | Minutes of ventilation per day; 0 = off |
+| Air renewal runs per day | 2 | 1 to 6; the quota is split into this many runs |
+| Fan time today (helper) | none | History stats on the fan switch; required if the quota is above 0 |
+| Open-window time today (helper) | none | Optional; open-window time counts as ventilation |
 
 ## Tuning
 
