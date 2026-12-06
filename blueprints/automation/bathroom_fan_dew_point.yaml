@@ -244,7 +244,8 @@ action:
           entity_id: !input extractor
       - stop: "Home Assistant restarted: fan switched off for safety"
 
-  # Air renewal run. A failed condition below ends the whole run on purpose.
+  # Air renewal run. If a condition below fails, the quota run is skipped and
+  # the run falls through to the normal humidity checks.
   - if:
       - condition: trigger
         id: slot
@@ -252,11 +253,17 @@ action:
       - condition: state
         entity_id: !input extractor
         state: "off"
-      - condition: not
+      # Equal start and end means "no quiet hours" (Home Assistant's time
+      # condition treats after == before as always inside).
+      - condition: or
         conditions:
-          - condition: time
-            after: !input night_start
-            before: !input night_end
+          - condition: template
+            value_template: "{{ night_start == night_end }}"
+          - condition: not
+            conditions:
+              - condition: time
+                after: !input night_start
+                before: !input night_end
       - condition: template
         value_template: "{{ not win_open }}"
       - condition: template
@@ -298,7 +305,8 @@ action:
       - action: switch.turn_off
         target:
           entity_id: !input extractor
-      - stop: "Air renewal run finished"
+      # No stop here on purpose: fall through to the humidity checks, so a shower
+      # that started during this run (and was ignored meanwhile) still gets its cycle.
 
   - condition: state
     entity_id: !input extractor
