@@ -1,14 +1,22 @@
 blueprint:
   name: Bathroom extractor fan by dew point
   description: >
-    Version 1.2.0. Turns the bathroom extractor fan on when the bathroom dew point
+    Version 1.2.1. Turns the bathroom extractor fan on when the bathroom dew point
     rises well above its own normal level (someone is showering) and turns it
     off when it returns to normal.
 
 
     "Normal" is the bathroom's own 24 h median dew point. A blueprint has no
     history, so you create that median once per bathroom as a `statistics`
-    helper (see the README). No sensors in other rooms are needed.
+    helper. No sensors in other rooms are needed.
+
+
+    **Helpers to create, once per bathroom:** the 24 h median (required) and,
+    only if you use the optional air renewal quota, a "fan time today" helper
+    (plus an optional open-window one). Step-by-step instructions and examples:
+    [setup guide](https://github.com/DidacChaves/ha-bathroom-fan-blueprint#setup),
+    [helpers for the quota](https://github.com/DidacChaves/ha-bathroom-fan-blueprint#helpers-for-the-quota)
+    and [example files](https://github.com/DidacChaves/ha-bathroom-fan-blueprint/tree/main/examples).
 
 
     Only controls the cycles it started itself: if you switch the fan on by hand,
@@ -39,7 +47,9 @@ blueprint:
       name: Bathroom dew point baseline (24 h median)
       description: >
         A `statistics` helper on the bathroom dew point sensor: characteristic
-        "Arithmetic median", maximum age 24 hours. See the README.
+        "Arithmetic median", maximum age 24 hours. How to create it:
+        [setup guide](https://github.com/DidacChaves/ha-bathroom-fan-blueprint#1-create-the-baseline-helper-once-per-bathroom)
+        and [example](https://github.com/DidacChaves/ha-bathroom-fan-blueprint/blob/main/examples/bathroom_dew_point_baseline.yaml).
       selector:
         entity:
           domain: sensor
@@ -116,8 +126,11 @@ blueprint:
     quota_fan_time:
       name: Fan time today (History stats helper)
       description: >
-        Required when the quota is above 0. A History stats helper on the fan
-        switch: type time, state on, from 00:00 today until now.
+        Required when the quota is above 0 (if empty, the quota does nothing).
+        A History stats helper on the fan switch: type time, state on, from
+        00:00 today until now. How to create it:
+        [helpers for the quota](https://github.com/DidacChaves/ha-bathroom-fan-blueprint#helpers-for-the-quota)
+        and [example](https://github.com/DidacChaves/ha-bathroom-fan-blueprint/blob/main/examples/bathroom_fan_history_stats.yaml).
       default: ""
       selector:
         entity:
@@ -126,7 +139,8 @@ blueprint:
       name: Open-window time today (History stats helper, optional)
       description: >
         Optional. A History stats helper on the window sensor (state on, from
-        00:00 today until now). Open-window minutes count as ventilation.
+        00:00 today until now). Open-window minutes count as ventilation. Same
+        steps as the fan helper: [helpers for the quota](https://github.com/DidacChaves/ha-bathroom-fan-blueprint#helpers-for-the-quota).
       default: ""
       selector:
         entity:
@@ -134,8 +148,9 @@ blueprint:
     night_start:
       name: Quiet hours start
       description: >
-        The fan will not start between start and end. A cycle already running is
-        not interrupted. When quiet hours end the blueprint checks again, so a
+        The fan will not start between start and end (if start and end are
+        equal there are no quiet hours). A cycle already running is not
+        interrupted. When quiet hours end the blueprint checks again, so a
         bathroom that is still humid gets its cycle.
       default: "00:00:00"
       selector:
@@ -311,11 +326,17 @@ action:
   - condition: state
     entity_id: !input extractor
     state: "off"
-  - condition: not
+  # Equal start and end means "no quiet hours" (Home Assistant's time condition
+  # treats after == before as always inside).
+  - condition: or
     conditions:
-      - condition: time
-        after: !input night_start
-        before: !input night_end
+      - condition: template
+        value_template: "{{ night_start == night_end }}"
+      - condition: not
+        conditions:
+          - condition: time
+            after: !input night_start
+            before: !input night_end
   - condition: template
     value_template: "{{ window == '' or not is_state(window, 'on') }}"
   # Is the bathroom above the ON value right now? (also covers the re-check)
@@ -376,8 +397,13 @@ action:
                         and (states(bath_dew)|float - states(baseline_dew)|float) >= on_delta|float)
                        or (is_number(states(bath_humidity))
                            and states(bath_humidity)|float >= humidity_high|float) }}
-            - condition: time
-              after: !input night_start
-              before: !input night_end
+            # Quiet hours started (never when start and end are equal).
+            - condition: and
+              conditions:
+                - condition: template
+                  value_template: "{{ night_start != night_end }}"
+                - condition: time
+                  after: !input night_start
+                  before: !input night_end
             - condition: template
               value_template: "{{ window != '' and is_state(window, 'on') }}"

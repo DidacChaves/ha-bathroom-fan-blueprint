@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1
+
+- Fix: quiet hours with the **same start and end** now mean "no quiet hours" for the humidity / dew-point cycles too. Before, Home Assistant's time condition treated `after == before` as "always inside", so the fan could never start (the quota already handled this since 1.2.0).
+- The blueprint description and the helper inputs now link to the setup guide and to the example helpers on GitHub, so nobody has to look for them. The fan-time input also says that, if it is empty, the quota does nothing.
+
 ## 1.2.0
 
 - New **optional daily air renewal quota**: ventilate X minutes a day in N runs (for odours or stale air, e.g. in a bathroom without a window). **Off by default (0 minutes)**, so upgrading from 1.1.x changes nothing unless you enable it.

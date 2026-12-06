@@ -99,7 +99,7 @@ The helpers report hours; the blueprint converts them. A YAML equivalent is in [
 - A run does not start if the fan is already on, the window is open, or the missing time is less than 1 minute. It never lasts longer than the maximum run time.
 - Runs are not retried. A run that falls in the middle of a humidity cycle or its pause is skipped, and the next run makes up for it; only the last run of the day can end up uncovered.
 - If a shower starts while a quota run is in progress, its humidity cycle starts as soon as the run ends.
-- Quiet hours with the same start and end mean "no quiet hours": the runs are then spread over the whole 24 hours.
+- Quiet hours with the same start and end mean "no quiet hours" (for the humidity cycles too); the quota runs are then spread over the whole 24 hours.
 - The quota accounting day is 00:00–24:00.
 - **Reloading the automations while the fan is running (a humidity cycle or a quota run) can leave the fan on**, because the run is cut without switching it off. A Home Assistant restart does switch it off.
 
