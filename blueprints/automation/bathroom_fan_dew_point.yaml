@@ -1,7 +1,7 @@
 blueprint:
   name: Bathroom extractor fan by dew point
   description: >
-    Version 1.1.1. Turns the bathroom extractor fan on when the bathroom dew point
+    Version 1.2.0. Turns the bathroom extractor fan on when the bathroom dew point
     rises well above its own normal level (someone is showering) and turns it
     off when it returns to normal.
 
@@ -95,6 +95,42 @@ blueprint:
       default: 15
       selector:
         number: {min: 0, max: 120, unit_of_measurement: min}
+    quota_minutes:
+      name: Air renewal quota (minutes per day)
+      description: >
+        Optional. Minutes of ventilation you want per day, whatever the humidity
+        (odours, stale air in a bathroom without a window). 0 = off. Showers,
+        manual runs and open-window time count as ventilation. Needs the fan
+        time helper below. See the README.
+      default: 0
+      selector:
+        number: {min: 0, max: 240, step: 5, unit_of_measurement: min}
+    quota_times:
+      name: Air renewal runs per day
+      description: >
+        The quota is split into this many equal runs, spread over the day
+        outside quiet hours. Each run only ventilates what is still missing.
+      default: 2
+      selector:
+        number: {min: 1, max: 6, step: 1}
+    quota_fan_time:
+      name: Fan time today (History stats helper)
+      description: >
+        Required when the quota is above 0. A History stats helper on the fan
+        switch: type time, state on, from 00:00 today until now.
+      default: ""
+      selector:
+        entity:
+          domain: sensor
+    quota_window_time:
+      name: Open-window time today (History stats helper, optional)
+      description: >
+        Optional. A History stats helper on the window sensor (state on, from
+        00:00 today until now). Open-window minutes count as ventilation.
+      default: ""
+      selector:
+        entity:
+          domain: sensor
     night_start:
       name: Quiet hours start
       description: >
@@ -119,8 +155,39 @@ trigger_variables:
   baseline_dew: !input baseline_dew
   on_delta: !input on_delta
   humidity_high: !input humidity_high
+  quota_minutes: !input quota_minutes
+  quota_times: !input quota_times
+  night_start: !input night_start
+  night_end: !input night_end
+  # Clock times of the air renewal runs, as a JSON string (see slot_times.jinja).
+  slot_times: |
+    {% set n = quota_times | int(0) %}
+    {% if quota_minutes | float(0) <= 0 or n < 1 %}
+    []
+    {% else %}
+    {% set sp = night_start.split(':') %}
+    {% set ep = night_end.split(':') %}
+    {% set s = sp[0] | int * 60 + sp[1] | int %}
+    {% set e = ep[0] | int * 60 + ep[1] | int %}
+    {% set q = ((e - s) % 1440) if s != e else 0 %}
+    {% set l = 1440 - q %}
+    {% set a = e if s != e else 0 %}
+    {% set ns = namespace(out=[]) %}
+    {% for k in range(1, n + 1) %}
+    {% set m = ((a + (k - 0.5) / n * l) | round(0) | int) % 1440 %}
+    {% set ns.out = ns.out + ['%02d:%02d' % (m // 60, m % 60)] %}
+    {% endfor %}
+    {{ ns.out | sort | tojson }}
+    {% endif %}
 
 trigger:
+  # Air renewal run: true only in the minute of a run (evaluated every minute
+  # because it uses now(); no empty runs).
+  - id: slot
+    platform: template
+    value_template: >
+      {% set st = slot_times if slot_times is not string else slot_times | from_json %}
+      {{ now().strftime('%H:%M') in st }}
   # The rise crosses the ON value (and stays there for 1 minute).
   - id: high
     platform: template
@@ -157,6 +224,14 @@ variables:
   max_run: !input max_run
   cooldown: !input cooldown
   window: !input window
+  quota_fan_time: !input quota_fan_time
+  quota_window_time: !input quota_window_time
+  # Position (1..N, by clock time) of the current air renewal run; 0 for other triggers.
+  # (slot_times is a list in the trigger but a JSON string here, so accept both.)
+  slot_index: >
+    {% set st = slot_times if slot_times is not string else slot_times | from_json %}
+    {{ (st.index(now().strftime('%H:%M')) + 1) if trigger.id == 'slot' else 0 }}
+  win_open: "{{ window != '' and is_state(window, 'on') }}"
 
 action:
   # After a Home Assistant restart the running cycle is lost: switch off for safety.
@@ -168,6 +243,62 @@ action:
         target:
           entity_id: !input extractor
       - stop: "Home Assistant restarted: fan switched off for safety"
+
+  # Air renewal run. A failed condition below ends the whole run on purpose.
+  - if:
+      - condition: trigger
+        id: slot
+    then:
+      - condition: state
+        entity_id: !input extractor
+        state: "off"
+      - condition: not
+        conditions:
+          - condition: time
+            after: !input night_start
+            before: !input night_end
+      - condition: template
+        value_template: "{{ not win_open }}"
+      - condition: template
+        value_template: "{{ quota_fan_time != '' }}"
+      # The History stats helper does not refresh by itself while the fan is on.
+      - action: homeassistant.update_entity
+        continue_on_error: true
+        target:
+          entity_id: "{{ [quota_fan_time, quota_window_time] | select | list }}"
+      - variables:
+          fan_state: "{{ states(quota_fan_time) }}"
+          fan_unit: "{{ state_attr(quota_fan_time, 'unit_of_measurement') or '' }}"
+          win_state: "{{ states(quota_window_time) if quota_window_time != '' else '' }}"
+          win_unit: "{{ (state_attr(quota_window_time, 'unit_of_measurement') or '') if quota_window_time != '' else '' }}"
+          # Minutes still missing for this run (see remaining.jinja).
+          remaining: |
+            {% set mult = {'h': 60, 'min': 1, 's': 1 / 60, 'd': 1440} %}
+            {% set ok = is_number(fan_state) and fan_unit in mult and slot_index | int(0) >= 1 %}
+            {% if win_state != '' %}
+            {% set ok = ok and is_number(win_state) and win_unit in mult %}
+            {% endif %}
+            {% if not ok %}
+            0
+            {% else %}
+            {% set ventilated = fan_state | float * mult[fan_unit] + ((win_state | float * mult[win_unit]) if win_state != '' else 0) %}
+            {% set target = slot_index | int * quota_minutes | float / (quota_times | int(1)) %}
+            {% set r = [target - ventilated, max_run | float] | min %}
+            {{ (r | int) if r >= 1 else 0 }}
+            {% endif %}
+      - condition: template
+        value_template: "{{ remaining | int(0) > 0 }}"
+      - action: switch.turn_on
+        target:
+          entity_id: !input extractor
+      # continue_on_error: a failure here must never prevent switching off.
+      - delay:
+          minutes: "{{ remaining | int(0) }}"
+        continue_on_error: true
+      - action: switch.turn_off
+        target:
+          entity_id: !input extractor
+      - stop: "Air renewal run finished"
 
   - condition: state
     entity_id: !input extractor
